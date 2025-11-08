@@ -1,11 +1,12 @@
 #![no_std]
 #![no_main]
+#![allow(static_mut_refs)]
 
 use defmt_rtt as _;
 use embedded_hal::{delay::DelayNs, digital::OutputPin};
 use panic_probe as _;
-use pico_video::clocks;
-use rp235x_hal::{self as hal, dma::DMAExt as _, typelevel::OptionTSome};
+use pico_video::{clocks, video::graphics};
+use rp235x_hal::{self as hal, Clock as _, dma::DMAExt as _, typelevel::OptionTSome};
 
 #[unsafe(link_section = ".start_block")]
 #[used]
@@ -64,27 +65,71 @@ fn main() -> ! {
         true,
     );
 
-    let mut i = 0;
-    let mut x = 12345;
+    let mut x = 0;
+    let mut y = 0;
+
+    let mut uart = hal::uart::UartPeripheral::new(
+        pac.UART0,
+        (
+            pins.gpio0.into_function(),
+            pins.gpio1.into_pull_up_input().into_function(),
+        ),
+        &mut pac.RESETS,
+    )
+    .enable(
+        hal::uart::common_configs::_115200_8_N_1,
+        clocks.peripheral_clock.freq(),
+    )
+    .unwrap();
+    uart.set_fifos(true);
+
+    unsafe {
+        pico_video::video::FRAMEBUFFER.fill(0);
+    }
 
     // Configure GPIO25 as an output
-    let mut led_pin = pins.gpio25.into_push_pull_output();
+    // let mut led_pin = pins.gpio25.into_push_pull_output();
     loop {
-        for _ in 0..10 {
-            // xorshift
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            unsafe {
-                pico_video::video::FRAMEBUFFER[i] = (x & 0xFF) as u8;
+        let mut buf = [0; 1];
+        uart.read_full_blocking(&mut buf).unwrap();
+        defmt::info!("Received byte: {:a}", buf);
+
+        match buf[0] {
+            12 => {
+                // Ctrl-L: Clear screen
+                x = 0;
+                y = 0;
+                unsafe {
+                    pico_video::video::FRAMEBUFFER.fill(0);
+                }
             }
-            i += 1;
-            i %= 640 * 480;
-            if i.is_multiple_of(10000) {
-                defmt::info!("Count: {}", i);
+            10 | 13 => {
+                // Newline
+                x = 0;
+                y += 8;
+                if y >= 480 {
+                    // y = 0;
+                    y -= 8;
+                    graphics::scroll_up(8);
+                }
+            }
+            0..=31 => {
+                // Control characters - ignore
+            }
+            _ => {
+                graphics::draw_char(x, y, buf[0], 0x00FF00);
+                x += 4;
+                if x >= 640 {
+                    x = 0;
+                    y += 8;
+                    if y >= 480 {
+                        // y = 0;
+                        y -= 8;
+                        graphics::scroll_up(8);
+                    }
+                }
             }
         }
-        timer.delay_ms(1);
     }
 }
 

@@ -1,5 +1,4 @@
 use core::cell::RefCell;
-
 use critical_section::Mutex;
 use rp235x_hal::{
     dma::{self, SingleChannel},
@@ -8,6 +7,7 @@ use rp235x_hal::{
     typelevel::OptionTSome,
 };
 
+pub mod graphics;
 pub mod modes;
 
 const FRAMEBUFFER_SIZE: usize = 1280 * 720 / 2;
@@ -17,10 +17,8 @@ pub static mut FRAMEBUFFER: [u8; FRAMEBUFFER_SIZE] = [0; FRAMEBUFFER_SIZE];
 static mut LINE_CMDS_V_PORCH: [u32; 7] = [0; 7];
 static mut LINE_CMDS_V_PORCH_SYNC: [u32; 7] = [0; 7];
 static mut LINE_CMDS_ACTIVE: [u32; 9] = [0; 9];
-static TIMING_CONFIG: Mutex<RefCell<modes::TimingConfig>> =
-    Mutex::new(RefCell::new(modes::TimingConfig::ZERO_DUMMY));
-static FRAMEBUF_CONFIG: Mutex<RefCell<modes::FramebufConfig>> =
-    Mutex::new(RefCell::new(modes::FramebufConfig::DUMMY));
+static mut TIMING_CONFIG: modes::TimingConfig = modes::TimingConfig::ZERO_DUMMY;
+static mut FRAMEBUF_CONFIG: modes::FramebufConfig = modes::FramebufConfig::DUMMY;
 
 type HstxDmaTransfer<'a> = dma::double_buffer::Transfer<
     dma::Channel<dma::CH0>,
@@ -110,7 +108,7 @@ fn DMA_IRQ_0() {
                 return;
             }
 
-            let timing_info = TIMING_CONFIG.borrow(cs).borrow();
+            let timing_info = unsafe { &TIMING_CONFIG };
 
             let v_line = unsafe { DMA_V_SCANLINE };
 
@@ -127,12 +125,11 @@ fn DMA_IRQ_0() {
                 unsafe { &LINE_CMDS_ACTIVE[..] }
             } else {
                 *NEXT_SEND_FRAMEBUF = false;
-                let fbcfg = FRAMEBUF_CONFIG.borrow(cs).borrow();
+                let fbcfg = unsafe { &FRAMEBUF_CONFIG };
                 let row = (v_line - timing_info.v_active_base()) as usize;
                 let slice_begin = fbcfg.bytes_per_line * (row / fbcfg.line_repeats as usize);
                 debug_assert!(slice_begin.is_multiple_of(4));
                 unsafe {
-                    #[allow(static_mut_refs)]
                     core::slice::from_raw_parts(
                         FRAMEBUFFER.as_ptr().add(slice_begin) as *const u32,
                         fbcfg.bytes_per_line / 4,

@@ -25,6 +25,8 @@ pub fn configure_mode(
                 ..ColormodeConfig::COLOR_RGB888
             },
             FramebufConfig {
+                width: 320,
+                height: 240,
                 color_mode: ColorMode::Rgb888,
                 bytes_per_line: 320 * 4,
                 line_repeats: 2,
@@ -34,6 +36,8 @@ pub fn configure_mode(
             TimingConfig::STANDARD_480P,
             ColormodeConfig::COLOR_RGB332,
             FramebufConfig {
+                width: 640,
+                height: 480,
                 color_mode: ColorMode::Rgb332,
                 bytes_per_line: 640,
                 line_repeats: 1,
@@ -43,6 +47,8 @@ pub fn configure_mode(
             TimingConfig::STANDARD_480P,
             ColormodeConfig::GRAYSCALE_8BIT,
             FramebufConfig {
+                width: 640,
+                height: 480,
                 color_mode: ColorMode::Gray8,
                 bytes_per_line: 640,
                 line_repeats: 1,
@@ -52,6 +58,8 @@ pub fn configure_mode(
             TimingConfig::STANDARD_720P,
             ColormodeConfig::GRAYSCALE_4BIT,
             FramebufConfig {
+                width: 1280,
+                height: 720,
                 color_mode: ColorMode::Gray4,
                 bytes_per_line: 1280 / 2,
                 line_repeats: 1,
@@ -94,10 +102,10 @@ pub fn configure_mode(
         hstx.configure_bit5(hstx::HstxBitConfig::Shift { sel_p: 20, sel_n: 21, inv: true });
     }
 
-    critical_section::with(|cs| {
-        super::TIMING_CONFIG.borrow(cs).replace(timing);
-        super::FRAMEBUF_CONFIG.borrow(cs).replace(fbcfg);
-    });
+    unsafe {
+        super::TIMING_CONFIG = timing;
+        super::FRAMEBUF_CONFIG = fbcfg;
+    }
 }
 
 pub enum ColorMode {
@@ -108,7 +116,51 @@ pub enum ColorMode {
     Gray4,
 }
 
+impl ColorMode {
+    pub fn bits_per_pixel(&self) -> usize {
+        match self {
+            ColorMode::Rgb888 => 24,
+            // ColorMode::Rgb565 => 16,
+            ColorMode::Rgb332 => 8,
+            ColorMode::Gray8 => 8,
+            ColorMode::Gray4 => 4, // packed 2pixels/byte
+        }
+    }
+
+    pub fn encode(&self, rgb: u32) -> u32 {
+        let r = (rgb >> 16) & 0xFF;
+        let g = (rgb >> 8) & 0xFF;
+        let b = rgb & 0xFF;
+        match self {
+            ColorMode::Rgb888 => ((r as u32) << 16) | ((g as u32) << 8) | (b as u32),
+            // ColorMode::Rgb565 => {
+            //     let r5 = (r as u32 >> 3) & 0x1F;
+            //     let g6 = (g as u32 >> 2) & 0x3F;
+            //     let b5 = (b as u32 >> 3) & 0x1F;
+            //     (r5 << 11) | (g6 << 5) | b5
+            // }
+            ColorMode::Rgb332 => {
+                let r3 = (r as u32 >> 5) & 0x07;
+                let g3 = (g as u32 >> 5) & 0x07;
+                let b2 = (b as u32 >> 6) & 0x03;
+                (r3 << 5) | (g3 << 2) | b2
+            }
+            ColorMode::Gray8 => {
+                let gray = ((r as u32) + (g as u32) + (b as u32)) / 3;
+                gray & 0xFF
+            }
+            ColorMode::Gray4 => {
+                let gray = ((r as u32) + (g as u32) + (b as u32)) / 3;
+                (gray >> 4) & 0x0F
+            }
+        }
+    }
+}
+
 pub struct FramebufConfig {
+    pub width: usize,
+    pub height: usize,
+
     pub color_mode: ColorMode,
     pub bytes_per_line: usize,
     pub line_repeats: u8,
@@ -116,6 +168,8 @@ pub struct FramebufConfig {
 
 impl FramebufConfig {
     pub const DUMMY: FramebufConfig = FramebufConfig {
+        width: 0,
+        height: 0,
         color_mode: ColorMode::Rgb888,
         bytes_per_line: 0,
         line_repeats: 0,
